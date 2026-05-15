@@ -1,4 +1,5 @@
 import { GameState, MazeConfig, Position } from './types';
+import { isZone42ReservedCell } from './zone42';
 
 /**
  * MazeState: Manages game state representation
@@ -43,23 +44,8 @@ export class MazeState {
       return false;
     }
 
-    // Check zone 42
-    if (
-      pos.x >= this.state.zone42.x &&
-      pos.x < this.state.zone42.x + this.state.zone42.width &&
-      pos.y >= this.state.zone42.y &&
-      pos.y < this.state.zone42.y + this.state.zone42.height
-    ) {
-      return false;
-    }
-
-    // Keep a one-cell moat around zone 42 sealed as well
-    const moatX = Math.max(0, this.state.zone42.x - 1);
-    const moatY = Math.max(0, this.state.zone42.y - 1);
-    const moatWidth = Math.min(this.state.config.width - moatX, this.state.zone42.width + 2);
-    const moatHeight = Math.min(this.state.config.height - moatY, this.state.zone42.height + 2);
-
-    if (pos.x >= moatX && pos.x < moatX + moatWidth && pos.y >= moatY && pos.y < moatY + moatHeight) {
+    // Only the reserved 42 glyph cells are blocked; the # cells stay part of the maze.
+    if (isZone42ReservedCell(pos.x, pos.y, this.state.zone42)) {
       return false;
     }
 

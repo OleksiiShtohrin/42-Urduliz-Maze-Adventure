@@ -1,4 +1,6 @@
-import { Cell, MazeConfig, Position } from './types';
+import { Cell, MazeConfig, NORTH, EAST, SOUTH, WEST } from './types';
+import { getZone42ReservedCells, isZone42ReservedCell } from './zone42';
+import { PathFinder } from './PathFinder';
 
 /**
  * MazeGenerator: DFS Recursive Backtracker algorithm
@@ -15,7 +17,6 @@ export class MazeGenerator {
 
   // Zone 42 boundaries
   private zone42: { x: number; y: number; width: number; height: number };
-  private protectedArea: { x: number; y: number; width: number; height: number };
 
   constructor(config: MazeConfig) {
     this.width = config.width;
@@ -34,33 +35,6 @@ export class MazeGenerator {
       height: 5,
     };
 
-    this.protectedArea = {
-      x: Math.max(0, this.zone42.x - 1),
-      y: Math.max(0, this.zone42.y - 1),
-      width: Math.min(this.width - Math.max(0, this.zone42.x - 1), this.zone42.width + 2),
-      height: Math.min(this.height - Math.max(0, this.zone42.y - 1), this.zone42.height + 2),
-    };
-  }
-
-  /**
-   * Check if position is in zone 42
-   */
-  private isInZone42(x: number, y: number): boolean {
-    return (
-      x >= this.zone42.x &&
-      x < this.zone42.x + this.zone42.width &&
-      y >= this.zone42.y &&
-      y < this.zone42.y + this.zone42.height
-    );
-  }
-
-  private isInProtectedArea(x: number, y: number): boolean {
-    return (
-      x >= this.protectedArea.x &&
-      x < this.protectedArea.x + this.protectedArea.width &&
-      y >= this.protectedArea.y &&
-      y < this.protectedArea.y + this.protectedArea.height
-    );
   }
 
   private getExitInteriorX(): number {
@@ -88,13 +62,69 @@ export class MazeGenerator {
       this.addExtraLoops();
     }
 
-    // Ensure zone 42 is completely surrounded by walls
-    this.protectZone42();
+    // Keep the 42 glyph cells solid and reserved
+    this.reserveZone42Cells();
 
     // Open edge portals after generation so entry/exit are always reachable
     this.openPortals();
 
+    // Zone 42 can split the grid into disconnected components for some seeds.
+    // Ensure the core route (entry -> exit) is always carved.
+    this.ensureEntryToExitPath();
+
+    // Ensure there are no fully closed cells except the reserved Zone 42 cells.
+    this.openIsolatedCells();
+
     return this.maze;
+  }
+
+  /**
+   * Open any fully-closed cells (all four walls) that are not part of Zone 42.
+   * This ensures there are no isolated closed cells left after generation.
+   */
+  private openIsolatedCells(): void {
+    for (let y = 1; y < this.height - 1; y++) {
+      for (let x = 1; x < this.width - 1; x++) {
+        if (isZone42ReservedCell(x, y, this.zone42)) continue;
+
+        const cell = this.maze[y][x];
+        if (!cell) continue;
+
+        const isFullyClosed = (cell.walls & (NORTH | EAST | SOUTH | WEST)) === (NORTH | EAST | SOUTH | WEST);
+        if (!isFullyClosed) continue;
+
+        // Try to open a passage to any non-reserved neighbor (prefer top, right, bottom, left)
+        const neighbors: Array<{ nx: number; ny: number; side: 'top' | 'right' | 'bottom' | 'left' }> = [
+          { nx: x, ny: y - 1, side: 'top' },
+          { nx: x + 1, ny: y, side: 'right' },
+          { nx: x, ny: y + 1, side: 'bottom' },
+          { nx: x - 1, ny: y, side: 'left' },
+        ];
+
+        for (const n of neighbors) {
+          if (n.nx <= 0 || n.nx >= this.width - 1 || n.ny <= 0 || n.ny >= this.height - 1) continue;
+          if (isZone42ReservedCell(n.nx, n.ny, this.zone42)) continue;
+          const neighborCell = this.maze[n.ny][n.nx];
+          if (!neighborCell) continue;
+
+          if (n.side === 'top') {
+            cell.walls &= ~NORTH;
+            neighborCell.walls &= ~SOUTH;
+          } else if (n.side === 'right') {
+            cell.walls &= ~EAST;
+            neighborCell.walls &= ~WEST;
+          } else if (n.side === 'bottom') {
+            cell.walls &= ~SOUTH;
+            neighborCell.walls &= ~NORTH;
+          } else if (n.side === 'left') {
+            cell.walls &= ~WEST;
+            neighborCell.walls &= ~EAST;
+          }
+
+          break; // opened one neighbor, move on
+        }
+      }
+    }
   }
 
   private initializeMaze(): void {
@@ -105,7 +135,7 @@ export class MazeGenerator {
         row.push({
           x,
           y,
-          walls: { top: true, right: true, bottom: true, left: true },
+          walls: NORTH | EAST | SOUTH | WEST,
         });
       }
       this.maze.push(row);
@@ -117,10 +147,137 @@ export class MazeGenerator {
     for (let y = 0; y < this.height; y++) {
       const row: boolean[] = [];
       for (let x = 0; x < this.width; x++) {
-        // Mark borders and protected area as visited to avoid carving through them
-        row.push(x === 0 || y === 0 || x === this.width - 1 || y === this.height - 1 || this.isInProtectedArea(x, y));
+        // Mark borders and reserved 42 glyph cells as visited to avoid carving through them
+        row.push(x === 0 || y === 0 || x === this.width - 1 || y === this.height - 1 || isZone42ReservedCell(x, y, this.zone42));
       }
       this.visited.push(row);
+    }
+  }
+
+  /**
+   * Keep the reserved 42 glyph cells fully blocked.
+   */
+  private reserveZone42Cells(): void {
+    for (const cell of getZone42ReservedCells(this.zone42)) {
+      if (!this.maze[cell.y]?.[cell.x]) continue;
+      // set all walls
+      this.maze[cell.y][cell.x].walls = NORTH | EAST | SOUTH | WEST;
+      this.visited[cell.y][cell.x] = true;
+
+      // Keep wall consistency: neighbors must also stay closed toward reserved cells.
+      if (this.maze[cell.y - 1]?.[cell.x]) this.maze[cell.y - 1][cell.x].walls |= SOUTH;
+      if (this.maze[cell.y + 1]?.[cell.x]) this.maze[cell.y + 1][cell.x].walls |= NORTH;
+      if (this.maze[cell.y]?.[cell.x - 1]) this.maze[cell.y][cell.x - 1].walls |= EAST;
+      if (this.maze[cell.y]?.[cell.x + 1]) this.maze[cell.y][cell.x + 1].walls |= WEST;
+    }
+  }
+
+  private ensureEntryToExitPath(): void {
+    const start = { x: 1, y: 1 };
+    const goal = { x: this.getExitInteriorX(), y: this.getExitInteriorY() };
+
+    if (PathFinder.findPath(this.maze, start, goal).length > 0) {
+      return;
+    }
+
+    const fallbackPath = this.findFallbackPath(start, goal);
+    if (fallbackPath.length < 2) {
+      return;
+    }
+
+    for (let i = 0; i < fallbackPath.length - 1; i++) {
+      this.openAdjacentPassage(fallbackPath[i], fallbackPath[i + 1]);
+    }
+  }
+
+  private findFallbackPath(
+    start: { x: number; y: number },
+    goal: { x: number; y: number }
+  ): Array<{ x: number; y: number }> {
+    const queue: Array<{ x: number; y: number }> = [start];
+    const visited = new Set<string>([`${start.x},${start.y}`]);
+    const parent = new Map<string, string>();
+
+    const directions = [
+      { dx: 0, dy: -1 },
+      { dx: 1, dy: 0 },
+      { dx: 0, dy: 1 },
+      { dx: -1, dy: 0 },
+    ];
+
+    while (queue.length > 0) {
+      const current = queue.shift()!;
+
+      if (current.x === goal.x && current.y === goal.y) {
+        break;
+      }
+
+      for (const dir of directions) {
+        const nx = current.x + dir.dx;
+        const ny = current.y + dir.dy;
+        const key = `${nx},${ny}`;
+
+        if (nx <= 0 || nx >= this.width - 1 || ny <= 0 || ny >= this.height - 1) {
+          continue;
+        }
+
+        if (isZone42ReservedCell(nx, ny, this.zone42)) {
+          continue;
+        }
+
+        if (visited.has(key)) {
+          continue;
+        }
+
+        visited.add(key);
+        parent.set(key, `${current.x},${current.y}`);
+        queue.push({ x: nx, y: ny });
+      }
+    }
+
+    const goalKey = `${goal.x},${goal.y}`;
+    if (!visited.has(goalKey)) {
+      return [];
+    }
+
+    const path: Array<{ x: number; y: number }> = [];
+    let key: string | undefined = goalKey;
+
+    while (key) {
+      const [x, y] = key.split(',').map(Number);
+      path.push({ x, y });
+      key = parent.get(key);
+    }
+
+    path.reverse();
+    return path;
+  }
+
+  private openAdjacentPassage(a: { x: number; y: number }, b: { x: number; y: number }): void {
+    if (Math.abs(a.x - b.x) + Math.abs(a.y - b.y) !== 1) {
+      return;
+    }
+    if (b.x === a.x + 1) {
+      this.maze[a.y][a.x].walls &= ~EAST;
+      this.maze[b.y][b.x].walls &= ~WEST;
+      return;
+    }
+
+    if (b.x === a.x - 1) {
+      this.maze[a.y][a.x].walls &= ~WEST;
+      this.maze[b.y][b.x].walls &= ~EAST;
+      return;
+    }
+
+    if (b.y === a.y + 1) {
+      this.maze[a.y][a.x].walls &= ~SOUTH;
+      this.maze[b.y][b.x].walls &= ~NORTH;
+      return;
+    }
+
+    if (b.y === a.y - 1) {
+      this.maze[a.y][a.x].walls &= ~NORTH;
+      this.maze[b.y][b.x].walls &= ~SOUTH;
     }
   }
 
@@ -177,7 +334,7 @@ export class MazeGenerator {
 
       // Check bounds and not visited
       if (nx > 0 && nx < this.width - 1 && ny > 0 && ny < this.height - 1) {
-        if (!this.visited[ny][nx] && !this.isInProtectedArea(nx, ny)) {
+        if (!this.visited[ny][nx] && !isZone42ReservedCell(nx, ny, this.zone42)) {
           neighbors.push({ x: nx, y: ny, dir: dir.dir });
         }
       }
@@ -199,82 +356,32 @@ export class MazeGenerator {
     // Determine direction and remove walls
     if (x2 === x1 + 2) {
       // Moving right
-      this.maze[y1][x1].walls.right = false;
-      this.maze[y1][x1 + 1].walls.top = false;
-      this.maze[y1][x1 + 1].walls.bottom = false;
-      this.maze[y1][x1 + 1].walls.right = false;
-      this.maze[y1][x1 + 1].walls.left = false;
-      this.maze[y1][x2].walls.left = false;
+      this.maze[y1][x1].walls &= ~EAST;
+      // Middle connector cell: open left and right to form a horizontal corridor
+      this.maze[y1][x1 + 1].walls &= ~WEST;
+      this.maze[y1][x1 + 1].walls &= ~EAST;
+      this.maze[y1][x2].walls &= ~WEST;
     } else if (x2 === x1 - 2) {
       // Moving left
-      this.maze[y1][x1].walls.left = false;
-      this.maze[y1][x1 - 1].walls.top = false;
-      this.maze[y1][x1 - 1].walls.bottom = false;
-      this.maze[y1][x1 - 1].walls.left = false;
-      this.maze[y1][x1 - 1].walls.right = false;
-      this.maze[y1][x2].walls.right = false;
+      this.maze[y1][x1].walls &= ~WEST;
+      // Middle connector cell: open left and right to form a horizontal corridor
+      this.maze[y1][x1 - 1].walls &= ~WEST;
+      this.maze[y1][x1 - 1].walls &= ~EAST;
+      this.maze[y1][x2].walls &= ~EAST;
     } else if (y2 === y1 + 2) {
       // Moving down
-      this.maze[y1][x1].walls.bottom = false;
-      this.maze[y1 + 1][x1].walls.top = false;
-      this.maze[y1 + 1][x1].walls.bottom = false;
-      this.maze[y1 + 1][x1].walls.left = false;
-      this.maze[y1 + 1][x1].walls.right = false;
-      this.maze[y2][x1].walls.top = false;
+      this.maze[y1][x1].walls &= ~SOUTH;
+      // Middle connector cell: open top and bottom to form a vertical corridor
+      this.maze[y1 + 1][x1].walls &= ~NORTH;
+      this.maze[y1 + 1][x1].walls &= ~SOUTH;
+      this.maze[y2][x1].walls &= ~NORTH;
     } else if (y2 === y1 - 2) {
       // Moving up
-      this.maze[y1][x1].walls.top = false;
-      this.maze[y1 - 1][x1].walls.top = false;
-      this.maze[y1 - 1][x1].walls.bottom = false;
-      this.maze[y1 - 1][x1].walls.left = false;
-      this.maze[y1 - 1][x1].walls.right = false;
-      this.maze[y2][x1].walls.bottom = false;
-    }
-  }
-
-  /**
-   * Ensure zone 42 is completely surrounded by walls
-   */
-  private protectZone42(): void {
-    // Build walls around the protected area
-    const x1 = this.protectedArea.x;
-    const x2 = this.protectedArea.x + this.protectedArea.width - 1;
-    const y1 = this.protectedArea.y;
-    const y2 = this.protectedArea.y + this.protectedArea.height - 1;
-
-    // Set all walls around the boundary to intact
-    for (let x = x1; x <= x2; x++) {
-      if (x >= 0 && x < this.width) {
-        if (y1 >= 0 && y1 < this.height) {
-          this.maze[y1][x].walls.top = true;
-          this.maze[y1][x].walls.right = true;
-          this.maze[y1][x].walls.bottom = true;
-          this.maze[y1][x].walls.left = true;
-        }
-        if (y2 >= 0 && y2 < this.height) {
-          this.maze[y2][x].walls.top = true;
-          this.maze[y2][x].walls.right = true;
-          this.maze[y2][x].walls.bottom = true;
-          this.maze[y2][x].walls.left = true;
-        }
-      }
-    }
-
-    for (let y = y1; y <= y2; y++) {
-      if (y >= 0 && y < this.height) {
-        if (x1 >= 0 && x1 < this.width) {
-          this.maze[y][x1].walls.top = true;
-          this.maze[y][x1].walls.right = true;
-          this.maze[y][x1].walls.bottom = true;
-          this.maze[y][x1].walls.left = true;
-        }
-        if (x2 >= 0 && x2 < this.width) {
-          this.maze[y][x2].walls.top = true;
-          this.maze[y][x2].walls.right = true;
-          this.maze[y][x2].walls.bottom = true;
-          this.maze[y][x2].walls.left = true;
-        }
-      }
+      this.maze[y1][x1].walls &= ~NORTH;
+      // Middle connector cell: open top and bottom to form a vertical corridor
+      this.maze[y1 - 1][x1].walls &= ~NORTH;
+      this.maze[y1 - 1][x1].walls &= ~SOUTH;
+      this.maze[y2][x1].walls &= ~SOUTH;
     }
   }
 
@@ -293,16 +400,16 @@ export class MazeGenerator {
 
     for (let y = 1; y < this.height - 1; y++) {
       for (let x = 1; x < this.width - 1; x++) {
-        if (this.isInProtectedArea(x, y)) continue;
+        if (isZone42ReservedCell(x, y, this.zone42)) continue;
 
         const rightX = x + 1;
         const bottomY = y + 1;
 
-        if (rightX < this.width - 1 && !this.isInProtectedArea(rightX, y) && this.maze[y][x].walls.right) {
+        if (rightX < this.width - 1 && !isZone42ReservedCell(rightX, y, this.zone42) && (this.maze[y][x].walls & EAST)) {
           candidates.push({ x, y, side: 'right', opposite: 'left', nx: rightX, ny: y });
         }
 
-        if (bottomY < this.height - 1 && !this.isInProtectedArea(x, bottomY) && this.maze[y][x].walls.bottom) {
+        if (bottomY < this.height - 1 && !isZone42ReservedCell(x, bottomY, this.zone42) && (this.maze[y][x].walls & SOUTH)) {
           candidates.push({ x, y, side: 'bottom', opposite: 'top', nx: x, ny: bottomY });
         }
       }
@@ -317,8 +424,13 @@ export class MazeGenerator {
 
     for (let i = 0; i < openings; i++) {
       const candidate = candidates[i];
-      this.maze[candidate.y][candidate.x].walls[candidate.side] = false;
-      this.maze[candidate.ny][candidate.nx].walls[candidate.opposite] = false;
+      if (candidate.side === 'right') {
+        this.maze[candidate.y][candidate.x].walls &= ~EAST;
+        this.maze[candidate.ny][candidate.nx].walls &= ~WEST;
+      } else if (candidate.side === 'bottom') {
+        this.maze[candidate.y][candidate.x].walls &= ~SOUTH;
+        this.maze[candidate.ny][candidate.nx].walls &= ~NORTH;
+      }
     }
   }
 
@@ -336,19 +448,19 @@ export class MazeGenerator {
     const exitCorridor = { x: exitBorderX, y: exitInteriorY + 1 };
 
     if (this.maze[entryBorder.y]?.[entryBorder.x] && this.maze[entryInterior.y]?.[entryInterior.x]) {
-      this.maze[entryBorder.y][entryBorder.x].walls.bottom = false;
-      this.maze[entryInterior.y][entryInterior.x].walls.top = false;
+      this.maze[entryBorder.y][entryBorder.x].walls &= ~SOUTH;
+      this.maze[entryInterior.y][entryInterior.x].walls &= ~NORTH;
     }
 
     if (this.maze[exitBorder.y]?.[exitBorder.x] && this.maze[exitInterior.y]?.[exitInterior.x]) {
       if (this.maze[exitCorridor.y]?.[exitCorridor.x]) {
-        this.maze[exitInterior.y][exitInterior.x].walls.bottom = false;
-        this.maze[exitCorridor.y][exitCorridor.x].walls.top = false;
-        this.maze[exitCorridor.y][exitCorridor.x].walls.bottom = false;
-        this.maze[exitBorder.y][exitBorder.x].walls.top = false;
+        this.maze[exitInterior.y][exitInterior.x].walls &= ~SOUTH;
+        this.maze[exitCorridor.y][exitCorridor.x].walls &= ~NORTH;
+        this.maze[exitCorridor.y][exitCorridor.x].walls &= ~SOUTH;
+        this.maze[exitBorder.y][exitBorder.x].walls &= ~NORTH;
       } else {
-        this.maze[exitBorder.y][exitBorder.x].walls.top = false;
-        this.maze[exitInterior.y][exitInterior.x].walls.bottom = false;
+        this.maze[exitBorder.y][exitBorder.x].walls &= ~NORTH;
+        this.maze[exitInterior.y][exitInterior.x].walls &= ~SOUTH;
       }
     }
   }

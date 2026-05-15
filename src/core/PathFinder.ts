@@ -1,4 +1,4 @@
-import { Cell, Position } from './types';
+import { Cell, Position, NORTH, EAST, SOUTH, WEST } from './types';
 
 /**
  * PathFinder: BFS algorithm to find shortest path
@@ -77,13 +77,13 @@ export class PathFinder {
     // Check if there's a wall blocking movement in this direction
     switch (direction) {
       case 'top':
-        return !cell.walls.top;
+        return !(cell.walls & NORTH);
       case 'right':
-        return !cell.walls.right;
+        return !(cell.walls & EAST);
       case 'bottom':
-        return !cell.walls.bottom;
+        return !(cell.walls & SOUTH);
       case 'left':
-        return !cell.walls.left;
+        return !(cell.walls & WEST);
       default:
         return false;
     }

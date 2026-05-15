@@ -2,9 +2,10 @@ import { MazeGenerator } from '../core/MazeGenerator';
 import { MazeState } from '../core/MazeState';
 import { PathFinder } from '../core/PathFinder';
 import { Renderer } from '../render/Renderer';
+import renderMazeToText from '../render/TerminalRenderer';
 import { InputController } from '../input/InputController';
 import { UILayer } from '../ui/UILayer';
-import { GameState, MazeConfig, GameMode } from '../core/types';
+import { GameState, MazeConfig, GameMode, NORTH, EAST, SOUTH, WEST } from '../core/types';
 
 /**
  * Main Game orchestrator
@@ -19,6 +20,7 @@ export class Game {
   private gameState?: MazeState;
   private currentMode: GameMode = 'menu';
   private isPathHintVisible = false;
+  private isTerminalVisible = false;
 
   constructor() {
     this.canvas = document.getElementById('gameCanvas') as HTMLCanvasElement;
@@ -41,6 +43,12 @@ export class Game {
 
     this.uiLayer.setPathHintCallback(() => {
       this.togglePathHint();
+    });
+    this.uiLayer.setToggleTerminalCallback((visible: boolean) => {
+      this.toggleTerminal(visible);
+    });
+    this.uiLayer.setWallThicknessCallback((value: number) => {
+      this.renderer.setWallThickness(value);
     });
 
     this.inputController.setMoveCallback((dx, dy) => {
@@ -78,10 +86,10 @@ export class Game {
     // Require both cells to agree that movement is open
     let canMove = false;
 
-    if (dx > 0) canMove = !cell.walls.right && !targetCell.walls.left;
-    if (dx < 0) canMove = !cell.walls.left && !targetCell.walls.right;
-    if (dy > 0) canMove = !cell.walls.bottom && !targetCell.walls.top;
-    if (dy < 0) canMove = !cell.walls.top && !targetCell.walls.bottom;
+    if (dx > 0) canMove = !(cell.walls & EAST) && !(targetCell.walls & WEST);
+    if (dx < 0) canMove = !(cell.walls & WEST) && !(targetCell.walls & EAST);
+    if (dy > 0) canMove = !(cell.walls & SOUTH) && !(targetCell.walls & NORTH);
+    if (dy < 0) canMove = !(cell.walls & NORTH) && !(targetCell.walls & SOUTH);
 
     if (canMove && this.gameState.isWalkable({ x: newX, y: newY })) {
       this.gameState.movePlayer(dx, dy);
@@ -106,14 +114,17 @@ export class Game {
   }
 
   private startGame(seed: number, width: number, height: number, perfectMode: boolean): void {
-    // Validate input
+    // Validate input and make room for outer border: internal grid = requested + 2
     width = Math.max(15, Math.min(50, width));
     height = Math.max(15, Math.min(50, height));
 
+    const internalWidth = width + 2; // add left/right border cells
+    const internalHeight = height + 2; // add top/bottom border cells
+
     const config: MazeConfig = {
       seed,
-      width,
-      height,
+      width: internalWidth,
+      height: internalHeight,
       perfectMode,
     };
 
@@ -124,10 +135,11 @@ export class Game {
     // Initialize game state
     this.gameState = new MazeState(config);
     this.gameState.state.maze = maze;
+    // Entry and exit are placed inside the inner playable area at (1,1) and (w-2,h-2)
     this.gameState.state.entryPos = { x: 1, y: 1 };
     this.gameState.state.exitPos = {
-      x: (width - 2) % 2 === 0 ? width - 3 : width - 2,
-      y: (height - 2) % 2 === 0 ? height - 3 : height - 2,
+      x: internalWidth - 2,
+      y: internalHeight - 2,
     };
     this.gameState.resetPlayer();
     this.isPathHintVisible = false;
@@ -136,6 +148,10 @@ export class Game {
     // Update UI
     this.uiLayer.updateSeedDisplay(seed);
     this.uiLayer.showGame();
+
+    // Ensure terminal overlay is hidden on start
+    const termEl = document.getElementById('terminal-output');
+    if (termEl) termEl.style.display = 'none';
 
     this.currentMode = 'game';
     this.gameLoop();
@@ -179,11 +195,44 @@ export class Game {
     // Render current state
     this.renderer.render(this.gameState.state);
 
+    // Update terminal view if active
+    if (this.isTerminalVisible) {
+      const termEl = document.getElementById('terminal-output');
+      if (termEl) {
+        try {
+          termEl.textContent = renderMazeToText(this.gameState.state, { showPath: true });
+          termEl.style.display = 'block';
+        } catch (err) {
+          termEl.textContent = 'Failed to render terminal view';
+        }
+      }
+    } else {
+      const termEl = document.getElementById('terminal-output');
+      if (termEl) termEl.style.display = 'none';
+    }
+
     // Request next frame
     requestAnimationFrame(() => this.gameLoop());
   }
 
   public start(): void {
     console.log('Urduliz Maze Adventure started');
+  }
+
+  private toggleTerminal(visible: boolean): void {
+    this.isTerminalVisible = visible;
+    const termEl = document.getElementById('terminal-output');
+    if (!termEl) return;
+
+    if (visible) {
+      try {
+        termEl.textContent = this.gameState ? renderMazeToText(this.gameState.state, { showPath: this.isPathHintVisible }) : '';
+      } catch (err) {
+        termEl.textContent = 'Failed to render terminal view';
+      }
+      termEl.style.display = 'block';
+    } else {
+      termEl.style.display = 'none';
+    }
   }
 }

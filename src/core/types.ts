@@ -5,13 +5,15 @@
 export interface Cell {
   x: number;
   y: number;
-  walls: {
-    top: boolean;
-    right: boolean;
-    bottom: boolean;
-    left: boolean;
-  };
+  // Bitmask for walls: use exported constants NORTH/EAST/SOUTH/WEST
+  walls: number;
 }
+
+// Wall bit constants
+export const NORTH = 1;
+export const EAST = 2;
+export const SOUTH = 4;
+export const WEST = 8;
 
 export interface Position {
   x: number;

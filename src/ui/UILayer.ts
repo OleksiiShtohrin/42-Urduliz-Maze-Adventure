@@ -8,6 +8,8 @@ export class UILayer {
   private onBackToMenu?: () => void;
   private onCopySeed?: (seed: number) => void;
   private onPathHint?: () => void;
+  private onToggleTerminal?: (visible: boolean) => void;
+  private onWallThicknessChange?: (value: number) => void;
   private copyFeedbackTimer?: number;
 
   constructor() {
@@ -46,6 +48,9 @@ export class UILayer {
     const backBtn = document.getElementById('back-btn');
     const copySeedBtn = document.getElementById('copy-seed');
     const hintBtn = document.getElementById('hint-btn');
+    const terminalBtn = document.getElementById('terminal-btn');
+    const wallSlider = document.getElementById('wall-thickness') as HTMLInputElement | null;
+    const wallValue = document.getElementById('wall-thickness-value');
 
     backBtn?.addEventListener('click', () => {
       this.onBackToMenu?.();
@@ -86,6 +91,21 @@ export class UILayer {
     hintBtn?.addEventListener('click', () => {
       this.onPathHint?.();
     });
+
+    terminalBtn?.addEventListener('click', () => {
+      const isActive = terminalBtn.classList.toggle('active');
+      this.onToggleTerminal?.(isActive);
+    });
+
+    if (wallSlider) {
+      const update = () => {
+        const v = parseFloat(wallSlider.value);
+        if (wallValue) wallValue.textContent = v.toFixed(2);
+        this.onWallThicknessChange?.(v);
+      };
+      wallSlider.addEventListener('input', update);
+      update();
+    }
   }
 
   public showMenu(): void {
@@ -126,6 +146,14 @@ export class UILayer {
 
   public setPathHintCallback(callback: () => void): void {
     this.onPathHint = callback;
+  }
+
+  public setToggleTerminalCallback(callback: (visible: boolean) => void): void {
+    this.onToggleTerminal = callback;
+  }
+
+  public setWallThicknessCallback(callback: (value: number) => void): void {
+    this.onWallThicknessChange = callback;
   }
 
   public setCopySeedCallback(callback: (seed: number) => void): void {

@@ -8,15 +8,24 @@
     "build": "webpack --mode production",
     "type-check": "tsc --noEmit"
   },
-  "keywords": ["maze", "game", "42school", "canvas", "typescript"],
+  "keywords": [
+    "maze",
+    "game",
+    "42school",
+    "canvas",
+    "typescript"
+  ],
   "author": "",
   "license": "MIT",
   "devDependencies": {
     "@types/node": "^20.0.0",
+    "ts-loader": "^9.4.0",
     "typescript": "^5.0.0",
     "webpack": "^5.88.0",
     "webpack-cli": "^5.1.0",
-    "webpack-dev-server": "^4.15.0",
-    "ts-loader": "^9.4.0"
+    "webpack-dev-server": "^4.15.0"
+  },
+  "dependencies": {
+    "pngjs": "^7.0.0"
   }
 }
