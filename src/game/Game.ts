@@ -47,8 +47,14 @@ export class Game {
     this.uiLayer.setToggleTerminalCallback((visible: boolean) => {
       this.toggleTerminal(visible);
     });
+    this.uiLayer.setDebugModeCallback((visible: boolean) => {
+      this.renderer.setDebugOverlay(visible);
+    });
     this.uiLayer.setWallThicknessCallback((value: number) => {
       this.renderer.setWallThickness(value);
+    });
+    this.uiLayer.setDownloadCallback(() => {
+      this.downloadCanvasPNG();
     });
 
     this.inputController.setMoveCallback((dx, dy) => {
@@ -217,6 +223,18 @@ export class Game {
 
   public start(): void {
     console.log('Urduliz Maze Adventure started');
+  }
+
+  private downloadCanvasPNG(): void {
+    const canvas = document.getElementById('gameCanvas') as HTMLCanvasElement | null;
+    if (!canvas) return;
+    const data = canvas.toDataURL('image/png');
+    const a = document.createElement('a');
+    a.href = data;
+    a.download = `urduliz-screenshot-${Date.now()}.png`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
   }
 
   private toggleTerminal(visible: boolean): void {

@@ -37,6 +37,11 @@ export class MazeGenerator {
 
   }
 
+  // Optional hook for animation steps (no-op in this port)
+  private _step(): void {
+    return;
+  }
+
   private getExitInteriorX(): number {
     const candidate = this.width - 2;
     return candidate % 2 === 0 ? candidate - 1 : candidate;
@@ -51,30 +56,55 @@ export class MazeGenerator {
    * Generate the maze using seed for reproducibility
    */
   public generate(): Cell[][] {
-    // Initialize grid with all walls
-    this.initializeMaze();
-    this.initializeVisited();
+    const MAX_ATTEMPTS = 200;
+    const baseSeed = this.seed;
 
-    // Start DFS from (1, 1) leaving room for borders
-    this.carvePath(1, 1);
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+      // set random state for this attempt
+      if (typeof baseSeed === 'number') {
+        this.randomState = baseSeed + attempt;
+      } else {
+        this.randomState = Math.floor(Math.random() * 0x7fffffff);
+      }
 
-    if (!this.perfectMode) {
-      this.addExtraLoops();
+      // Initialize grid and visited
+      this.initializeMaze();
+      this.initializeVisited();
+
+      // Carve from entry (1,1) if within bounds
+      const sx = Math.min(Math.max(1, 1), this.width - 2);
+      const sy = Math.min(Math.max(1, 1), this.height - 2);
+      this.carvePath(sx, sy);
+
+      if (!this.perfectMode) {
+        this.addExtraLoops();
+      }
+
+      // Keep the 42 glyph cells solid and reserved
+      this.reserveZone42Cells();
+
+      // Open edge portals after generation so entry/exit are always reachable
+      this.openPortals();
+
+      // Ensure the core route (entry -> exit) is always carved.
+      this.ensureEntryToExitPath();
+
+      // Ensure there are no fully closed cells except the reserved Zone 42 cells.
+      this.openIsolatedCells();
+
+      // Reject mazes with large open 3x3 areas
+      if (this._has3x3OpenArea()) {
+        continue;
+      }
+
+      const start = { x: 1, y: 1 };
+      const goal = { x: this.getExitInteriorX(), y: this.getExitInteriorY() };
+      if (PathFinder.findPath(this.maze, start, goal).length > 0) {
+        return this.maze;
+      }
     }
 
-    // Keep the 42 glyph cells solid and reserved
-    this.reserveZone42Cells();
-
-    // Open edge portals after generation so entry/exit are always reachable
-    this.openPortals();
-
-    // Zone 42 can split the grid into disconnected components for some seeds.
-    // Ensure the core route (entry -> exit) is always carved.
-    this.ensureEntryToExitPath();
-
-    // Ensure there are no fully closed cells except the reserved Zone 42 cells.
-    this.openIsolatedCells();
-
+    // Fallback: return the last generated maze even if not perfect
     return this.maze;
   }
 
@@ -125,6 +155,44 @@ export class MazeGenerator {
         }
       }
     }
+  }
+
+  private _has3x3OpenArea(): boolean {
+    if (this.width < 3 || this.height < 3) return false;
+
+    for (let y = 0; y < this.height - 2; y++) {
+      for (let x = 0; x < this.width - 2; x++) {
+        let ok = true;
+
+        // Check horizontal openings inside the 3x3 block
+        for (let dy = 0; dy < 3; dy++) {
+          for (let dx = 0; dx < 2; dx++) {
+            if (this.maze[y + dy][x + dx].walls & EAST) {
+              ok = false;
+              break;
+            }
+          }
+          if (!ok) break;
+        }
+
+        if (!ok) continue;
+
+        // Check vertical openings inside the 3x3 block
+        for (let dy = 0; dy < 2; dy++) {
+          for (let dx = 0; dx < 3; dx++) {
+            if (this.maze[y + dy][x + dx].walls & SOUTH) {
+              ok = false;
+              break;
+            }
+          }
+          if (!ok) break;
+        }
+
+        if (ok) return true;
+      }
+    }
+
+    return false;
   }
 
   private initializeMaze(): void {
@@ -289,18 +357,48 @@ export class MazeGenerator {
    * 4. Backtrack when all neighbors visited
    */
   private carvePath(x: number, y: number): void {
+    // Use iterative DFS with stack to match A-Maze-ing approach (neighbor step = 1)
+    const stack: Array<{ x: number; y: number }> = [{ x, y }];
     this.visited[y][x] = true;
 
-    // Get unvisited neighbors in random order
-    const neighbors = this.getUnvisitedNeighbors(x, y);
+    const moves = [
+      { dx: 0, dy: -1, dir: NORTH, opposite: SOUTH },
+      { dx: 1, dy: 0, dir: EAST, opposite: WEST },
+      { dx: 0, dy: 1, dir: SOUTH, opposite: NORTH },
+      { dx: -1, dy: 0, dir: WEST, opposite: EAST },
+    ];
 
-    for (const neighbor of neighbors) {
-      if (!this.visited[neighbor.y][neighbor.x]) {
-        // Remove wall between current cell and neighbor
-        this.removeWall(x, y, neighbor.x, neighbor.y);
-        // Recursively carve from neighbor
-        this.carvePath(neighbor.x, neighbor.y);
+    while (stack.length > 0) {
+      const current = stack[stack.length - 1];
+      const cx = current.x;
+      const cy = current.y;
+
+      const candidates: Array<{ x: number; y: number; dir: number; opp: number }> = [];
+      for (const m of moves) {
+        const nx = cx + m.dx;
+        const ny = cy + m.dy;
+        if (nx >= 0 && nx < this.width && ny >= 0 && ny < this.height) {
+          if (!this.visited[ny][nx] && !isZone42ReservedCell(nx, ny, this.zone42)) {
+            candidates.push({ x: nx, y: ny, dir: m.dir, opp: m.opposite });
+          }
+        }
       }
+
+      if (candidates.length === 0) {
+        stack.pop();
+        continue;
+      }
+
+      const idx = this.seededRandom(0, candidates.length - 1);
+      const chosen = candidates[idx];
+
+      // Remove wall between current and chosen
+      this.maze[cy][cx].walls &= ~chosen.dir;
+      this.maze[chosen.y][chosen.x].walls &= ~chosen.opp;
+
+      this.visited[chosen.y][chosen.x] = true;
+      stack.push({ x: chosen.x, y: chosen.y });
+      this._step();
     }
   }
 
@@ -313,75 +411,23 @@ export class MazeGenerator {
     this.randomState = (this.randomState * 1664525 + 1013904223) & 0x7fffffff;
     return min + (this.randomState % (max - min + 1));
   }
-
-  /**
-   * Get unvisited neighbors for DFS, shuffled randomly
-   */
-  private getUnvisitedNeighbors(x: number, y: number): Array<{ x: number; y: number; dir: string }> {
-    const neighbors: Array<{ x: number; y: number; dir: string }> = [];
-
-    // Check all 4 directions (2-cell steps to maintain odd grid)
-    const directions = [
-      { dx: 0, dy: -2, dir: 'top' },
-      { dx: 2, dy: 0, dir: 'right' },
-      { dx: 0, dy: 2, dir: 'bottom' },
-      { dx: -2, dy: 0, dir: 'left' },
-    ];
-
-    for (const dir of directions) {
-      const nx = x + dir.dx;
-      const ny = y + dir.dy;
-
-      // Check bounds and not visited
-      if (nx > 0 && nx < this.width - 1 && ny > 0 && ny < this.height - 1) {
-        if (!this.visited[ny][nx] && !isZone42ReservedCell(nx, ny, this.zone42)) {
-          neighbors.push({ x: nx, y: ny, dir: dir.dir });
-        }
-      }
-    }
-
-    // Fisher-Yates shuffle with seeded random
-    for (let i = neighbors.length - 1; i > 0; i--) {
-      const j = this.seededRandom(0, i);
-      [neighbors[i], neighbors[j]] = [neighbors[j], neighbors[i]];
-    }
-
-    return neighbors;
-  }
-
   /**
    * Remove wall between two adjacent cells (they are 2 cells apart)
    */
   private removeWall(x1: number, y1: number, x2: number, y2: number): void {
-    // Determine direction and remove walls
-    if (x2 === x1 + 2) {
-      // Moving right
+    // Assume x2,y2 is an adjacent neighbor (dx,dy in {-1,0,1})
+    if (x2 === x1 + 1 && y2 === y1) {
       this.maze[y1][x1].walls &= ~EAST;
-      // Middle connector cell: open left and right to form a horizontal corridor
-      this.maze[y1][x1 + 1].walls &= ~WEST;
-      this.maze[y1][x1 + 1].walls &= ~EAST;
-      this.maze[y1][x2].walls &= ~WEST;
-    } else if (x2 === x1 - 2) {
-      // Moving left
+      this.maze[y2][x2].walls &= ~WEST;
+    } else if (x2 === x1 - 1 && y2 === y1) {
       this.maze[y1][x1].walls &= ~WEST;
-      // Middle connector cell: open left and right to form a horizontal corridor
-      this.maze[y1][x1 - 1].walls &= ~WEST;
-      this.maze[y1][x1 - 1].walls &= ~EAST;
-      this.maze[y1][x2].walls &= ~EAST;
-    } else if (y2 === y1 + 2) {
-      // Moving down
+      this.maze[y2][x2].walls &= ~EAST;
+    } else if (y2 === y1 + 1 && x2 === x1) {
       this.maze[y1][x1].walls &= ~SOUTH;
-      // Middle connector cell: open top and bottom to form a vertical corridor
-      this.maze[y1 + 1][x1].walls &= ~NORTH;
-      this.maze[y1 + 1][x1].walls &= ~SOUTH;
-      this.maze[y2][x1].walls &= ~NORTH;
-    } else if (y2 === y1 - 2) {
-      // Moving up
+      this.maze[y2][x2].walls &= ~NORTH;
+    } else if (y2 === y1 - 1 && x2 === x1) {
       this.maze[y1][x1].walls &= ~NORTH;
-      // Middle connector cell: open top and bottom to form a vertical corridor
-      this.maze[y1 - 1][x1].walls &= ~NORTH;
-      this.maze[y1 - 1][x1].walls &= ~SOUTH;
-      this.maze[y2][x1].walls &= ~SOUTH;
+      this.maze[y2][x2].walls &= ~SOUTH;
     }
   }
 
@@ -389,47 +435,16 @@ export class MazeGenerator {
    * Create a few extra openings so the maze gets loops when perfect mode is off.
    */
   private addExtraLoops(): void {
-    const candidates: Array<{
-      x: number;
-      y: number;
-      side: 'right' | 'bottom';
-      opposite: 'left' | 'top';
-      nx: number;
-      ny: number;
-    }> = [];
-
-    for (let y = 1; y < this.height - 1; y++) {
-      for (let x = 1; x < this.width - 1; x++) {
-        if (isZone42ReservedCell(x, y, this.zone42)) continue;
-
-        const rightX = x + 1;
-        const bottomY = y + 1;
-
-        if (rightX < this.width - 1 && !isZone42ReservedCell(rightX, y, this.zone42) && (this.maze[y][x].walls & EAST)) {
-          candidates.push({ x, y, side: 'right', opposite: 'left', nx: rightX, ny: y });
-        }
-
-        if (bottomY < this.height - 1 && !isZone42ReservedCell(x, bottomY, this.zone42) && (this.maze[y][x].walls & SOUTH)) {
-          candidates.push({ x, y, side: 'bottom', opposite: 'top', nx: x, ny: bottomY });
-        }
-      }
-    }
-
-    for (let i = candidates.length - 1; i > 0; i--) {
-      const j = this.seededRandom(0, i);
-      [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
-    }
-
-    const openings = Math.min(candidates.length, Math.max(12, Math.floor(candidates.length * 0.08)));
-
-    for (let i = 0; i < openings; i++) {
-      const candidate = candidates[i];
-      if (candidate.side === 'right') {
-        this.maze[candidate.y][candidate.x].walls &= ~EAST;
-        this.maze[candidate.ny][candidate.nx].walls &= ~WEST;
-      } else if (candidate.side === 'bottom') {
-        this.maze[candidate.y][candidate.x].walls &= ~SOUTH;
-        this.maze[candidate.ny][candidate.nx].walls &= ~NORTH;
+    // Similar to A-Maze-ing: remove a limited number of east-west walls to create loops
+    const extra = Math.max(1, Math.floor((this.width * this.height) / 10));
+    for (let i = 0; i < extra; i++) {
+      // Pick interior horizontal neighbor pairs only (avoid border cells at 0 and width-1)
+      if (this.width < 4 || this.height < 3) continue;
+      const x = this.seededRandom(1, this.width - 3); // ensures x+1 <= width-2 (interior)
+      const y = this.seededRandom(1, this.height - 2); // interior rows only
+      if (!isZone42ReservedCell(x, y, this.zone42) && !isZone42ReservedCell(x + 1, y, this.zone42)) {
+        this.maze[y][x].walls &= ~EAST;
+        this.maze[y][x + 1].walls &= ~WEST;
       }
     }
   }

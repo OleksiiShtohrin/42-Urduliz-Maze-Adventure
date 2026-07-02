@@ -9,7 +9,9 @@ export class UILayer {
   private onCopySeed?: (seed: number) => void;
   private onPathHint?: () => void;
   private onToggleTerminal?: (visible: boolean) => void;
+  private onToggleDebug?: (visible: boolean) => void;
   private onWallThicknessChange?: (value: number) => void;
+  private onDownload?: () => void;
   private copyFeedbackTimer?: number;
 
   constructor() {
@@ -51,6 +53,7 @@ export class UILayer {
     const terminalBtn = document.getElementById('terminal-btn');
     const wallSlider = document.getElementById('wall-thickness') as HTMLInputElement | null;
     const wallValue = document.getElementById('wall-thickness-value');
+    const debugBtn = document.getElementById('debug-btn');
 
     backBtn?.addEventListener('click', () => {
       this.onBackToMenu?.();
@@ -94,7 +97,28 @@ export class UILayer {
 
     terminalBtn?.addEventListener('click', () => {
       const isActive = terminalBtn.classList.toggle('active');
+      terminalBtn.textContent = isActive ? 'Terminal On' : 'Terminal View';
       this.onToggleTerminal?.(isActive);
+    });
+
+    debugBtn?.addEventListener('click', () => {
+      const isActive = debugBtn.classList.toggle('active');
+      debugBtn.textContent = isActive ? 'Debug On' : 'Debug View';
+      this.onToggleDebug?.(isActive);
+    });
+
+    const downloadBtn = document.getElementById('download-btn');
+    downloadBtn?.addEventListener('click', () => {
+      if (downloadBtn) {
+        const prev = downloadBtn.textContent;
+        downloadBtn.textContent = 'Preparing...';
+        this.onDownload?.();
+        setTimeout(() => {
+          if (downloadBtn) downloadBtn.textContent = prev || 'Download PNG';
+        }, 1200);
+      } else {
+        this.onDownload?.();
+      }
     });
 
     if (wallSlider) {
@@ -152,9 +176,18 @@ export class UILayer {
     this.onToggleTerminal = callback;
   }
 
+  public setDebugModeCallback(callback: (visible: boolean) => void): void {
+    this.onToggleDebug = callback;
+  }
+
   public setWallThicknessCallback(callback: (value: number) => void): void {
     this.onWallThicknessChange = callback;
   }
+
+  public setDownloadCallback(callback: () => void): void {
+    this.onDownload = callback;
+  }
+
 
   public setCopySeedCallback(callback: (seed: number) => void): void {
     this.onCopySeed = callback;

@@ -26,6 +26,10 @@
     "webpack-dev-server": "^4.15.0"
   },
   "dependencies": {
-    "pngjs": "^7.0.0"
+    "chromium": "^3.0.3",
+    "pngjs": "^7.0.0",
+    "puppeteer": "^24.43.1",
+    "puppeteer-core": "^24.43.1",
+    "ts-node": "^10.9.2"
   }
 }
